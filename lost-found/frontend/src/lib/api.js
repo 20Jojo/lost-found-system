@@ -1,0 +1,87 @@
+import axios from 'axios';
+
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+
+const api = axios.create({
+  baseURL: API_BASE,
+  headers: { 'Content-Type': 'application/json' },
+});
+
+// Attach token to every request
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('access_token');
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+// Handle 401 — refresh or logout
+api.interceptors.response.use(
+  (res) => res,
+  async (error) => {
+    const original = error.config;
+    if (error.response?.status === 401 && !original._retry) {
+      original._retry = true;
+      const refreshToken = localStorage.getItem('refresh_token');
+      if (refreshToken) {
+        try {
+          const res = await axios.post(`${API_BASE}/auth/refresh`, {
+            refresh_token: refreshToken,
+          });
+          const { access_token, refresh_token } = res.data;
+          localStorage.setItem('access_token', access_token);
+          localStorage.setItem('refresh_token', refresh_token);
+          original.headers.Authorization = `Bearer ${access_token}`;
+          return api(original);
+        } catch {
+          localStorage.clear();
+          window.location.href = '/login';
+        }
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
+// ---- Auth ----
+export const authApi = {
+  login: (email, password) => api.post('/auth/login', { email, password }),
+  register: (data) => api.post('/auth/register', data),
+  me: () => api.get('/auth/me'),
+};
+
+// ---- Lost Reports ----
+export const lostApi = {
+  list: (params) => api.get('/lost-reports', { params }),
+  get: (id) => api.get(`/lost-reports/${id}`),
+  create: (data) => api.post('/lost-reports', data),
+  update: (id, data) => api.patch(`/lost-reports/${id}`, data),
+  delete: (id) => api.delete(`/lost-reports/${id}`),
+};
+
+// ---- Found Reports ----
+export const foundApi = {
+  list: (params) => api.get('/found-reports', { params }),
+  get: (id) => api.get(`/found-reports/${id}`),
+  create: (data) => api.post('/found-reports', data),
+  update: (id, data) => api.patch(`/found-reports/${id}`, data),
+  takeCustody: (id, location) =>
+    api.post(`/found-reports/${id}/take-custody`, null, { params: { custody_location: location } }),
+};
+
+// ---- Matches ----
+export const matchApi = {
+  list: (params) => api.get('/matches', { params }),
+  get: (id) => api.get(`/matches/${id}`),
+  review: (id, data) => api.post(`/matches/${id}/review`, data),
+  confirmReturn: (id) => api.post(`/matches/${id}/confirm-return`),
+};
+
+// ---- Admin ----
+export const adminApi = {
+  stats: () => api.get('/admin/stats'),
+  users: (params) => api.get('/admin/users', { params }),
+  toggleUser: (id) => api.patch(`/admin/users/${id}/toggle-active`),
+  changeRole: (id, role) => api.patch(`/admin/users/${id}/role`, null, { params: { role } }),
+};
+
+export default api;
