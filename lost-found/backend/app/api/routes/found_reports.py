@@ -1,16 +1,16 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime
-import os, uuid, aiofiles
 
 from app.db.session import get_db
 from app.models.user import User
-from app.models.report import FoundReport, LostReport, Match, ReportStatus
+from app.models.report import FoundReport, LostReport, ReportStatus
 from app.schemas.report import FoundReportCreate, FoundReportOut, FoundReportUpdate
-from app.core.security import get_current_user, require_role
-from app.core.config import settings
-from app.services.matching import build_device_text, get_embedding, compute_match_score
+from app.core.security import get_current_user
+from app.core.permissions import require_permission
+from app.services.matching import build_device_text, get_embedding, run_matching_for_report
+from app.services.audit import log_action, Actions
 
 router = APIRouter(prefix="/found-reports", tags=["Found Reports"])
 
@@ -22,11 +22,8 @@ def create_found_report(
     current_user: User = Depends(get_current_user)
 ):
     text = build_device_text(
-        report_data.category.value,
-        report_data.brand,
-        report_data.model,
-        report_data.color,
-        report_data.description,
+        report_data.category.value, report_data.brand, report_data.model,
+        report_data.color, report_data.description
     )
     embedding = get_embedding(text)
 
@@ -39,8 +36,51 @@ def create_found_report(
     db.commit()
     db.refresh(report)
 
-    # Run matching against active lost reports
-    _run_matching_for_found(report.id, db)
+    # Run top-K matching against all active lost reports
+    # We create a dummy lost-side scan by iterating lost reports
+    lost_reports = db.query(LostReport).filter(
+        LostReport.status == ReportStatus.active
+    ).all()
+
+    from app.models.report import Match
+    from app.services.matching import compute_match_score, get_top_k_candidates, TOP_K
+    import numpy as np
+
+    candidates = [(l.id, l.embedding) for l in lost_reports if l.embedding]
+    if candidates and report.embedding:
+        top_k = get_top_k_candidates(report.embedding, candidates, k=TOP_K)
+        lost_map = {l.id: l for l in lost_reports if l.embedding}
+
+        for lost_id, _ in top_k:
+            lost = lost_map.get(lost_id)
+            if not lost:
+                continue
+            existing = db.query(Match).filter(
+                Match.lost_report_id == lost.id,
+                Match.found_report_id == report.id
+            ).first()
+            if existing:
+                continue
+            score, breakdown = compute_match_score(
+                lost.embedding, report.embedding,
+                lost.category.value, report.category.value,
+                lost.brand, report.brand,
+                lost.model, report.model,
+                lost.color, report.color,
+                lost.last_seen_location, report.found_location,
+                lost.last_seen_datetime, report.found_datetime,
+            )
+            if score >= 0.5:
+                db.add(Match(
+                    lost_report_id=lost.id,
+                    found_report_id=report.id,
+                    score=score,
+                    score_breakdown=breakdown,
+                ))
+        db.commit()
+
+    log_action(db, Actions.FOUND_REPORT_CREATED, user_id=current_user.id,
+               entity_type="found_report", entity_id=report.id)
 
     return report
 
@@ -86,7 +126,6 @@ def update_found_report(
         raise HTTPException(status_code=404, detail="Report not found")
     if report.reporter_id != current_user.id and current_user.role not in ["security_officer", "admin"]:
         raise HTTPException(status_code=403, detail="Not authorized")
-
     for field, value in update_data.model_dump(exclude_unset=True).items():
         setattr(report, field, value)
     db.commit()
@@ -99,7 +138,7 @@ def take_custody(
     report_id: int,
     custody_location: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_role("security_officer", "admin"))
+    current_user: User = Depends(require_permission("take_custody"))
 ):
     report = db.query(FoundReport).filter(FoundReport.id == report_id).first()
     if not report:
@@ -109,54 +148,9 @@ def take_custody(
     report.custody_taken_at = datetime.utcnow()
     db.commit()
     db.refresh(report)
+
+    log_action(db, Actions.CUSTODY_TAKEN, user_id=current_user.id,
+               entity_type="found_report", entity_id=report_id,
+               details={"location": custody_location})
+
     return report
-
-
-def _run_matching_for_found(found_report_id: int, db: Session):
-    """Run matching engine for a newly created found report."""
-    found = db.query(FoundReport).filter(FoundReport.id == found_report_id).first()
-    if not found or not found.embedding:
-        return
-
-    lost_reports = db.query(LostReport).filter(
-        LostReport.status == ReportStatus.active
-    ).all()
-
-    for lost in lost_reports:
-        if not lost.embedding:
-            continue
-
-        existing = db.query(Match).filter(
-            Match.lost_report_id == lost.id,
-            Match.found_report_id == found.id
-        ).first()
-        if existing:
-            continue
-
-        score, breakdown = compute_match_score(
-            lost_embedding=lost.embedding,
-            found_embedding=found.embedding,
-            lost_category=lost.category.value,
-            found_category=found.category.value,
-            lost_brand=lost.brand,
-            found_brand=found.brand,
-            lost_model=lost.model,
-            found_model=found.model,
-            lost_color=lost.color,
-            found_color=found.color,
-            lost_location=lost.last_seen_location,
-            found_location=found.found_location,
-            lost_datetime=lost.last_seen_datetime,
-            found_datetime=found.found_datetime,
-        )
-
-        if score >= 0.5:
-            match = Match(
-                lost_report_id=lost.id,
-                found_report_id=found.id,
-                score=score,
-                score_breakdown=breakdown,
-            )
-            db.add(match)
-
-    db.commit()

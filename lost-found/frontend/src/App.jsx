@@ -7,6 +7,7 @@ import AppLayout from './components/layout/AppLayout';
 
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
+import VerifyEmailPage from './pages/VerifyEmailPage';
 import DashboardPage from './pages/DashboardPage';
 import LostReportsPage from './pages/LostReportsPage';
 import LostDetailPage from './pages/LostDetailPage';
@@ -18,6 +19,8 @@ import ReportLostPage from './pages/ReportLostPage';
 import ReportFoundPage from './pages/ReportFoundPage';
 import AdminUsersPage from './pages/AdminUsersPage';
 import AdminStatsPage from './pages/AdminStatsPage';
+import AdminInvitePage from './pages/AdminInvitePage';
+import AuditLogPage from './pages/AuditLogPage';
 
 const qc = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: 1 } },
@@ -28,9 +31,9 @@ function RequireAuth({ children }) {
   return isAuthenticated ? children : <Navigate to="/login" replace />;
 }
 
-function RequireRole({ roles, children }) {
-  const { user } = useAuthStore();
-  if (!roles.includes(user?.role)) return <Navigate to="/dashboard" replace />;
+function RequirePermission({ permission, children }) {
+  const { hasPermission } = useAuthStore();
+  if (!hasPermission(permission)) return <Navigate to="/dashboard" replace />;
   return children;
 }
 
@@ -39,8 +42,12 @@ export default function App() {
     <QueryClientProvider client={qc}>
       <BrowserRouter>
         <Routes>
+          {/* Public */}
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+
+          {/* Protected */}
           <Route path="/" element={<RequireAuth><AppLayout /></RequireAuth>}>
             <Route index element={<Navigate to="/dashboard" replace />} />
             <Route path="dashboard" element={<DashboardPage />} />
@@ -52,11 +59,17 @@ export default function App() {
             <Route path="matches/:id" element={<MatchDetailPage />} />
             <Route path="report/lost" element={<ReportLostPage />} />
             <Route path="report/found" element={<ReportFoundPage />} />
-            <Route path="admin/users" element={
-              <RequireRole roles={['admin']}><AdminUsersPage /></RequireRole>
-            } />
             <Route path="admin/stats" element={
-              <RequireRole roles={['admin', 'security_officer']}><AdminStatsPage /></RequireRole>
+              <RequirePermission permission="view_system_stats"><AdminStatsPage /></RequirePermission>
+            } />
+            <Route path="admin/users" element={
+              <RequirePermission permission="manage_users"><AdminUsersPage /></RequirePermission>
+            } />
+            <Route path="admin/invite" element={
+              <RequirePermission permission="create_invite"><AdminInvitePage /></RequirePermission>
+            } />
+            <Route path="admin/audit" element={
+              <RequirePermission permission="view_audit_logs"><AuditLogPage /></RequirePermission>
             } />
           </Route>
           <Route path="*" element={<Navigate to="/dashboard" replace />} />

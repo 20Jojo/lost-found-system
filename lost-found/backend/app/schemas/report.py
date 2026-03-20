@@ -1,11 +1,9 @@
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from app.models.report import DeviceCategory, ReportStatus, MatchStatus
+from app.models.report import DeviceCategory, ReportStatus, MatchStatus, ClaimStatus
 from app.schemas.user import UserOut
 
-
-# ---------- Lost Reports ----------
 
 class LostReportCreate(BaseModel):
     category: DeviceCategory
@@ -15,6 +13,7 @@ class LostReportCreate(BaseModel):
     description: str
     serial_number: Optional[str] = None
     distinctive_features: Optional[str] = None
+    hidden_identifier: Optional[str] = None  # Private — for ownership challenge
     last_seen_location: str
     last_seen_datetime: datetime
 
@@ -34,6 +33,7 @@ class LostReportOut(BaseModel):
     description: str
     serial_number: Optional[str]
     distinctive_features: Optional[str]
+    # hidden_identifier intentionally excluded from output
     last_seen_location: str
     last_seen_datetime: datetime
     status: ReportStatus
@@ -44,8 +44,6 @@ class LostReportOut(BaseModel):
     class Config:
         from_attributes = True
 
-
-# ---------- Found Reports ----------
 
 class FoundReportCreate(BaseModel):
     category: DeviceCategory
@@ -85,8 +83,6 @@ class FoundReportOut(BaseModel):
         from_attributes = True
 
 
-# ---------- Matches ----------
-
 class MatchOut(BaseModel):
     id: int
     lost_report_id: int
@@ -107,15 +103,9 @@ class MatchOut(BaseModel):
 
 
 class MatchReview(BaseModel):
-    status: MatchStatus  # approved or rejected
+    status: MatchStatus
     review_notes: Optional[str] = None
 
-
-class MatchRunRequest(BaseModel):
-    lost_report_id: Optional[int] = None  # if None, run for all active
-
-
-# ---------- Stats ----------
 
 class DashboardStats(BaseModel):
     total_lost: int

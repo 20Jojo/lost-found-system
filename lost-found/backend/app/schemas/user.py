@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr
-from typing import Optional
+from typing import Optional, List
 from datetime import datetime
 from app.models.user import UserRole
 
@@ -13,7 +13,7 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str
-    role: UserRole = UserRole.student
+    invite_token: Optional[str] = None  # role is derived, not chosen
 
 
 class UserUpdate(BaseModel):
@@ -26,6 +26,7 @@ class UserOut(UserBase):
     id: int
     role: UserRole
     is_active: bool
+    is_verified: bool
     avatar_url: Optional[str] = None
     created_at: datetime
 

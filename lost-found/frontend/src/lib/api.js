@@ -7,14 +7,12 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-// Attach token to every request
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('access_token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
 
-// Handle 401 — refresh or logout
 api.interceptors.response.use(
   (res) => res,
   async (error) => {
@@ -24,13 +22,10 @@ api.interceptors.response.use(
       const refreshToken = localStorage.getItem('refresh_token');
       if (refreshToken) {
         try {
-          const res = await axios.post(`${API_BASE}/auth/refresh`, {
-            refresh_token: refreshToken,
-          });
-          const { access_token, refresh_token } = res.data;
-          localStorage.setItem('access_token', access_token);
-          localStorage.setItem('refresh_token', refresh_token);
-          original.headers.Authorization = `Bearer ${access_token}`;
+          const res = await axios.post(`${API_BASE}/auth/refresh`, { refresh_token: refreshToken });
+          localStorage.setItem('access_token', res.data.access_token);
+          localStorage.setItem('refresh_token', res.data.refresh_token);
+          original.headers.Authorization = `Bearer ${res.data.access_token}`;
           return api(original);
         } catch {
           localStorage.clear();
@@ -42,14 +37,17 @@ api.interceptors.response.use(
   }
 );
 
-// ---- Auth ----
 export const authApi = {
   login: (email, password) => api.post('/auth/login', { email, password }),
   register: (data) => api.post('/auth/register', data),
   me: () => api.get('/auth/me'),
+  myPermissions: () => api.get('/auth/me/permissions'),
+  verifyEmail: (token) => api.get(`/auth/verify-email?token=${token}`),
+  resendVerification: (email) => api.post(`/auth/resend-verification?email=${email}`),
+  createInvite: (data) => api.post('/auth/invite', data),
+  validateInvite: (token) => api.get(`/auth/invite/validate?token=${token}`),
 };
 
-// ---- Lost Reports ----
 export const lostApi = {
   list: (params) => api.get('/lost-reports', { params }),
   get: (id) => api.get(`/lost-reports/${id}`),
@@ -58,7 +56,6 @@ export const lostApi = {
   delete: (id) => api.delete(`/lost-reports/${id}`),
 };
 
-// ---- Found Reports ----
 export const foundApi = {
   list: (params) => api.get('/found-reports', { params }),
   get: (id) => api.get(`/found-reports/${id}`),
@@ -68,7 +65,6 @@ export const foundApi = {
     api.post(`/found-reports/${id}/take-custody`, null, { params: { custody_location: location } }),
 };
 
-// ---- Matches ----
 export const matchApi = {
   list: (params) => api.get('/matches', { params }),
   get: (id) => api.get(`/matches/${id}`),
@@ -76,12 +72,21 @@ export const matchApi = {
   confirmReturn: (id) => api.post(`/matches/${id}/confirm-return`),
 };
 
-// ---- Admin ----
+export const claimApi = {
+  list: () => api.get('/claims'),
+  get: (id) => api.get(`/claims/${id}`),
+  submit: (data) => api.post('/claims', data),
+  review: (id, data) => api.post(`/claims/${id}/review`, data),
+};
+
 export const adminApi = {
   stats: () => api.get('/admin/stats'),
   users: (params) => api.get('/admin/users', { params }),
   toggleUser: (id) => api.patch(`/admin/users/${id}/toggle-active`),
   changeRole: (id, role) => api.patch(`/admin/users/${id}/role`, null, { params: { role } }),
+  auditLogs: (params) => api.get('/admin/audit-logs', { params }),
+  rerankerStatus: () => api.get('/admin/reranker/status'),
+  rerankerTrain: () => api.post('/admin/reranker/train'),
 };
 
 export default api;

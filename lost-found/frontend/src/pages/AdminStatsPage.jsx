@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { adminApi, matchApi, lostApi, foundApi } from '../lib/api';
+import toast from 'react-hot-toast';
 import { PageHeader, LoadingSpinner, StatCard } from '../components/ui';
 import { formatDate, fromNow } from '../lib/utils';
 import {
@@ -19,6 +20,24 @@ export default function AdminStatsPage() {
   const { data: users } = useQuery({
     queryKey: ['admin-users'],
     queryFn: () => adminApi.users({ limit: 100 }).then(r => r.data),
+  });
+
+  const { data: reranker, isLoading: rerankerLoading } = useQuery({
+    queryKey: ['reranker-status'],
+    queryFn: () => adminApi.rerankerStatus().then(r => r.data),
+    refetchInterval: 30000,
+  });
+
+  const qc = useQueryClient();
+  const trainMut = useMutation({
+    mutationFn: () => adminApi.rerankerTrain(),
+    onSuccess: (res) => {
+      qc.invalidateQueries(['reranker-status']);
+      const d = res.data;
+      if (d.status === 'trained') toast.success(`Reranker trained on ${d.samples} samples. Accuracy: ${d.accuracy}`);
+      else if (d.status === 'insufficient_data') toast.error(`Need ${d.needed} samples, only have ${d.samples}`);
+      else toast.error(d.status);
+    },
   });
 
   const { data: recentMatches } = useQuery({
@@ -196,31 +215,93 @@ export default function AdminStatsPage() {
         </div>
       </div>
 
-      {/* ML Engine status */}
+      {/* Adaptive Reranker */}
       <div className="card p-5 mb-4">
-        <div className="flex items-center gap-2 mb-4">
-          <Cpu size={14} className="text-brand-400" />
-          <p className="section-title text-base">AI Matching Engine</p>
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <Cpu size={14} className="text-brand-400" />
+            <p className="section-title text-base">Adaptive Matching Engine</p>
+          </div>
+          <button
+            onClick={() => trainMut.mutate()}
+            disabled={trainMut.isPending || (reranker && !reranker.ready_to_train)}
+            className="btn-secondary text-xs px-3 py-1.5 flex items-center gap-1.5"
+          >
+            <Activity size={12} />
+            {trainMut.isPending ? 'Training…' : 'Retrain Now'}
+          </button>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-4">
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+          <div className={`rounded-xl p-4 border ${reranker?.model_loaded ? 'bg-emerald-500/10 border-emerald-500/20' : 'bg-amber-500/10 border-amber-500/20'}`}>
             <div className="flex items-center gap-2 mb-1">
-              <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-emerald-400 text-sm font-medium">Operational</span>
+              <div className={`w-2 h-2 rounded-full ${reranker?.model_loaded ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+              <span className={`text-sm font-medium ${reranker?.model_loaded ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {reranker?.model_loaded ? 'Learned Model Active' : 'Static Weights Active'}
+              </span>
             </div>
-            <p className="text-slate-400 text-xs">Engine is running and processing reports</p>
+            <p className="text-slate-400 text-xs">
+              {reranker?.model_loaded
+                ? 'Scoring from officer decision history'
+                : `Need ${reranker?.minimum_needed ?? 20} decisions to activate`}
+            </p>
           </div>
+
           <div className="bg-slate-800 rounded-xl p-4">
-            <p className="text-slate-500 text-xs mb-1">Model</p>
+            <p className="text-slate-500 text-xs mb-1">Training Data</p>
+            <div className="flex items-center gap-3">
+              <div>
+                <p className="text-white text-lg font-display font-bold">{reranker?.total_outcomes ?? 0}</p>
+                <p className="text-slate-500 text-xs">decisions logged</p>
+              </div>
+              <div className="flex-1 space-y-1">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-emerald-400">✓ {reranker?.positives ?? 0} confirmed</span>
+                </div>
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-red-400">✗ {reranker?.negatives ?? 0} rejected</span>
+                </div>
+              </div>
+            </div>
+            {reranker && !reranker.ready_to_train && (
+              <div className="mt-2">
+                <div className="h-1 bg-slate-700 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-brand-500 rounded-full transition-all"
+                    style={{ width: `${Math.min(100, (reranker.total_outcomes / reranker.minimum_needed) * 100)}%` }}
+                  />
+                </div>
+                <p className="text-slate-600 text-xs mt-1">
+                  {reranker.minimum_needed - reranker.total_outcomes} more decisions needed
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-slate-800 rounded-xl p-4">
+            <p className="text-slate-500 text-xs mb-2">Base Model</p>
             <p className="text-white text-sm font-mono">all-MiniLM-L6-v2</p>
-            <p className="text-slate-500 text-xs mt-1">sentence-transformers</p>
-          </div>
-          <div className="bg-slate-800 rounded-xl p-4">
-            <p className="text-slate-500 text-xs mb-1">Match Threshold</p>
-            <p className="text-white text-sm font-mono">≥ 50% stored · ≥ 65% flagged</p>
-            <p className="text-slate-500 text-xs mt-1">6-factor weighted scoring</p>
+            <p className="text-slate-500 text-xs mt-1">384-dim embeddings</p>
+            <p className="text-slate-500 text-xs mt-2">Retrieval: Top-20 candidates</p>
           </div>
         </div>
+
+        {/* Learned weights */}
+        {reranker?.learned_weights && (
+          <div>
+            <p className="text-slate-500 text-xs mb-2 uppercase tracking-wider">Learned Feature Weights</p>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+              {Object.entries(reranker.learned_weights).map(([key, val]) => (
+                <div key={key} className="bg-slate-900 rounded-lg p-3">
+                  <p className="text-slate-400 text-xs capitalize mb-1">{key.replace('_', ' ')}</p>
+                  <p className={`text-sm font-mono font-medium ${val > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {val > 0 ? '+' : ''}{val.toFixed(3)}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Recent activity */}

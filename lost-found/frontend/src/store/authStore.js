@@ -6,6 +6,7 @@ export const useAuthStore = create(
   persist(
     (set, get) => ({
       user: null,
+      permissions: [],
       isAuthenticated: false,
       isLoading: false,
 
@@ -15,7 +16,14 @@ export const useAuthStore = create(
           const { data } = await authApi.login(email, password);
           localStorage.setItem('access_token', data.access_token);
           localStorage.setItem('refresh_token', data.refresh_token);
-          set({ user: data.user, isAuthenticated: true, isLoading: false });
+          // Fetch permissions
+          const permRes = await authApi.myPermissions();
+          set({
+            user: data.user,
+            permissions: permRes.data.permissions,
+            isAuthenticated: true,
+            isLoading: false
+          });
           return { success: true };
         } catch (err) {
           set({ isLoading: false });
@@ -38,13 +46,18 @@ export const useAuthStore = create(
       logout: () => {
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
-        set({ user: null, isAuthenticated: false });
+        set({ user: null, permissions: [], isAuthenticated: false });
+      },
+
+      hasPermission: (permission) => {
+        return get().permissions.includes(permission);
       },
 
       refreshUser: async () => {
         try {
           const { data } = await authApi.me();
-          set({ user: data, isAuthenticated: true });
+          const permRes = await authApi.myPermissions();
+          set({ user: data, permissions: permRes.data.permissions, isAuthenticated: true });
         } catch {
           get().logout();
         }
@@ -52,7 +65,11 @@ export const useAuthStore = create(
     }),
     {
       name: 'auth-store',
-      partialize: (state) => ({ user: state.user, isAuthenticated: state.isAuthenticated }),
+      partialize: (state) => ({
+        user: state.user,
+        permissions: state.permissions,
+        isAuthenticated: state.isAuthenticated
+      }),
     }
   )
 );

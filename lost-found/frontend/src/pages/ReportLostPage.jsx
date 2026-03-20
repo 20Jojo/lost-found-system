@@ -14,7 +14,7 @@ export default function ReportLostPage() {
 
   const [form, setForm] = useState({
     category: '', brand: '', model: '', color: '',
-    description: '', serial_number: '', distinctive_features: '',
+    description: '', serial_number: '', distinctive_features: '', hidden_identifier: '',
     last_seen_location: '', last_seen_datetime: '',
   });
 
@@ -123,6 +123,19 @@ export default function ReportLostPage() {
                 placeholder="Anything unique — engraving, broken hinge, custom wallpaper, stickers…"
                 value={form.distinctive_features}
                 onChange={e => set('distinctive_features', e.target.value)} />
+            </div>
+            <div>
+              <label className="label">
+                Secret Ownership Identifier
+                <span className="ml-2 text-[10px] text-amber-400 font-normal uppercase tracking-wider">Private — never shown publicly</span>
+              </label>
+              <input className="input-field border-amber-500/30 focus:border-amber-500"
+                placeholder="Something only you know — e.g. 'cat sticker on back', 'dent on right ear cup'"
+                value={form.hidden_identifier}
+                onChange={e => set('hidden_identifier', e.target.value)} />
+              <p className="text-slate-500 text-xs mt-1">
+                Used to verify your ownership when you claim a found match. Keep this secret.
+              </p>
             </div>
           </div>
         </div>

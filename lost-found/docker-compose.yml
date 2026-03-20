@@ -16,6 +16,13 @@ services:
       timeout: 5s
       retries: 5
 
+  mailhog:
+    image: mailhog/mailhog
+    restart: unless-stopped
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # Web UI
+
   backend:
     build:
       context: ./backend
@@ -25,11 +32,16 @@ services:
       DATABASE_URL: postgresql://postgres:password@db:5432/lost_found_db
       SECRET_KEY: change-this-in-production-minimum-32-characters!!
       FRONTEND_URL: http://localhost:5173
+      SMTP_HOST: mailhog
+      SMTP_PORT: 1025
+      ALLOWED_EMAIL_DOMAINS: university.ac.ke,student.ac.ke,staff.ac.ke
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
+      mailhog:
+        condition: service_started
     volumes:
       - ./backend:/app
       - uploads:/app/uploads
