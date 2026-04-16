@@ -77,7 +77,7 @@ export default function AdminInvitePage() {
               >
                 <option value="student">Student</option>
                 <option value="security_officer">Security Officer</option>
-                <option value="admin">Admin</option>
+                <option value="admin" disabled>Admin (configured at setup only)</option>
               </select>
             </div>
             <button type="submit" className="btn-primary w-full flex items-center justify-center gap-2"

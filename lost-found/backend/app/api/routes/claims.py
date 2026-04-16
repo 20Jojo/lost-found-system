@@ -10,6 +10,7 @@ from app.models.user import User
 from app.models.report import OwnershipClaim, Match, LostReport, ClaimStatus, MatchStatus
 from app.core.security import get_current_user
 from app.core.permissions import require_permission
+from app.core.rate_limit import limit_claim
 from app.services.audit import log_action, Actions
 
 router = APIRouter(prefix="/claims", tags=["Ownership Claims"])
@@ -48,6 +49,7 @@ def submit_claim(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("submit_claim"))
 ):
+    limit_claim(request, current_user.id)
     match = db.query(Match).filter(Match.id == claim_data.match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")

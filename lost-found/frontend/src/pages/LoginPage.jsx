@@ -86,6 +86,12 @@ export default function LoginPage() {
                   {showPwd ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
+              <div className="flex justify-end mt-1">
+                <Link to="/forgot-password" className="text-xs hover:underline"
+                  style={{ color: 'var(--text-muted)' }}>
+                  Forgot password?
+                </Link>
+              </div>
             </div>
             <button type="submit" className="btn-primary w-full mt-2" disabled={isLoading}>
               {isLoading ? 'Signing in…' : 'Sign In'}
@@ -96,6 +102,13 @@ export default function LoginPage() {
         <p className="text-center text-sm mt-4" style={{ color: 'var(--text-muted)' }}>
           No account?{' '}
           <Link to="/register" style={{ color: 'var(--brand)' }} className="hover:underline">Register here</Link>
+        </p>
+        <p className="text-center text-xs mt-2" style={{ color: 'var(--text-muted)' }}>
+          <Link to="/info" className="hover:underline" style={{ color: 'var(--text-muted)' }}>How it works</Link>
+          {' · '}
+          <Link to="/info#faq" className="hover:underline" style={{ color: 'var(--text-muted)' }}>FAQ</Link>
+          {' · '}
+          <Link to="/info#privacy" className="hover:underline" style={{ color: 'var(--text-muted)' }}>Privacy</Link>
         </p>
       </div>
     </div>

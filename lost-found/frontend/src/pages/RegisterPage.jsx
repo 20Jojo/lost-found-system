@@ -6,6 +6,7 @@ import { authApi } from '../lib/api';
 import toast from 'react-hot-toast';
 
 const ALLOWED_DOMAINS = ['university.ac.ke', 'student.ac.ke', 'staff.ac.ke'];
+const INVITE_ONLY_DOMAINS = ['university.ac.ke', 'staff.ac.ke'];
 
 export default function RegisterPage() {
   const [searchParams] = useSearchParams();
@@ -16,6 +17,7 @@ export default function RegisterPage() {
   });
   const [inviteInfo, setInviteInfo] = useState(null);
   const [domainValid, setDomainValid] = useState(null);
+  const [inviteOnlyDomain, setInviteOnlyDomain] = useState(false);
   const [registered, setRegistered] = useState(false);
   const { register, isLoading } = useAuthStore();
 
@@ -35,12 +37,17 @@ export default function RegisterPage() {
     if (k === 'email') {
       const domain = v.split('@')[1]?.toLowerCase();
       setDomainValid(domain ? ALLOWED_DOMAINS.includes(domain) : null);
+      setInviteOnlyDomain(domain ? INVITE_ONLY_DOMAINS.includes(domain) : false);
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (domainValid === false) { toast.error(`Email must be from: ${ALLOWED_DOMAINS.join(', ')}`); return; }
+    if (inviteOnlyDomain && !form.invite_token) {
+      toast.error('Staff and university accounts require an invite link from an administrator.');
+      return;
+    }
     const result = await register(form);
     if (result.success) setRegistered(true);
     else toast.error(result.error);
@@ -74,7 +81,11 @@ export default function RegisterPage() {
         </div>
         <div className="flex items-start gap-2 bg-slate-800/60 border border-slate-700 rounded-xl px-4 py-3 mb-5">
           <Info size={14} className="text-brand-400 mt-0.5 flex-shrink-0" />
-          <p className="text-slate-400 text-xs">Only institutional emails accepted: <span className="text-slate-300">{ALLOWED_DOMAINS.join(', ')}</span>. Role is assigned automatically.</p>
+          <p className="text-slate-400 text-xs">
+            Students register with <span className="text-slate-300">@student.ac.ke</span>. 
+            Staff and officer accounts require an <span className="text-slate-300">admin invite link</span>. 
+            Admin access is configured at system setup only.
+          </p>
         </div>
         <div className="card p-6">
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -93,6 +104,12 @@ export default function RegisterPage() {
               </div>
               {domainValid === false && <p className="text-red-400 text-xs mt-1">Domain not allowed. Use your institutional email.</p>}
               {inviteInfo && <p className="text-emerald-400 text-xs mt-1">✓ Invited as {inviteInfo.role.replace('_', ' ')}</p>}
+              {inviteOnlyDomain && !inviteInfo && (
+                <div className="mt-2 flex items-start gap-2 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
+                  <Info size={13} className="text-amber-400 mt-0.5 flex-shrink-0" />
+                  <p className="text-amber-300 text-xs">Staff and university accounts require an invite link from an administrator. You cannot self-register with this email domain.</p>
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>

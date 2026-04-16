@@ -87,3 +87,25 @@ def send_match_notification_email(to: str, full_name: str, match_id: int, score:
     </div>
     """
     _send_email(to, "FindIt — Potential match found for your device", html)
+
+
+def send_password_reset_email(to: str, full_name: str, token: str):
+    reset_url = f"{settings.FRONTEND_URL}/reset-password?token={token}"
+    html = f"""
+    <div style="font-family: sans-serif; max-width: 480px; margin: auto; padding: 32px;">
+      <h2 style="color: #3366ff;">Reset your password</h2>
+      <p>Hi {full_name},</p>
+      <p>We received a request to reset your FindIt password. Click the button below to set a new one.</p>
+      <a href="{reset_url}"
+         style="display:inline-block; background:#3366ff; color:white; padding:12px 24px;
+                border-radius:8px; text-decoration:none; font-weight:600; margin: 16px 0;">
+        Reset Password
+      </a>
+      <p style="color:#64748b; font-size:12px;">
+        This link expires in 1 hour.<br>
+        If you didn't request a password reset, you can safely ignore this email.
+      </p>
+      <p style="color:#64748b; font-size:12px;">Or copy this link: {reset_url}</p>
+    </div>
+    """
+    _send_email(to, "FindIt — Reset your password", html)

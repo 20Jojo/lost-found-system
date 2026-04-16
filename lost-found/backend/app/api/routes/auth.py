@@ -14,26 +14,29 @@ from app.core.security import (
 )
 from app.core.config import settings
 from app.core.permissions import require_permission, get_user_permissions
-from app.services.email import send_verification_email, send_invite_email
+from app.core.rate_limit import limit_login, limit_register, limit_invite
+from app.services.email import send_verification_email, send_invite_email, send_password_reset_email
 from app.services.audit import log_action, Actions
 from pydantic import BaseModel, EmailStr
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
-def _now():
-    """Timezone-naive UTC now for consistent comparisons."""
+# ── Timezone-safe datetime helpers ──────────────────────────────
+def _now() -> datetime:
+    """Timezone-naive UTC now."""
     return datetime.utcnow()
 
 
-def _naive(dt):
-    """Strip timezone info from a datetime for comparison."""
+def _naive(dt: datetime) -> datetime:
+    """Strip timezone info from a DB datetime for safe comparison."""
     if dt is None:
-        return None
+        return datetime.utcnow()
     return dt.replace(tzinfo=None)
 
 
-def _validate_domain(email: str):
+# ── Domain + role helpers ────────────────────────────────────────
+def _validate_domain(email: str) -> str:
     domain = email.split("@")[-1].lower()
     if domain not in settings.allowed_domains:
         raise HTTPException(
@@ -43,20 +46,32 @@ def _validate_domain(email: str):
     return domain
 
 
-def _derive_role(domain: str, invite_role: str = None) -> UserRole:
+def _derive_role(invite_role: str = None) -> UserRole:
+    """
+    Role is ONLY ever set by an admin invite token.
+    Public registration always creates a student — no exceptions.
+    Admin role can never be assigned through registration, only via seed.
+    """
     if invite_role:
+        # Admin role cannot be assigned via invite either — only via seed script
+        if invite_role == UserRole.admin.value:
+            raise HTTPException(
+                status_code=403,
+                detail="Admin role cannot be assigned through registration."
+            )
         return UserRole(invite_role)
-    if "student" in domain:
-        return UserRole.student
-    if "staff" in domain:
-        return UserRole.security_officer
+    # Default: always student, regardless of email domain
     return UserRole.student
 
 
+# ── Register ─────────────────────────────────────────────────────
 @router.post("/register", response_model=UserOut, status_code=201)
 def register(user_data: UserCreate, request: Request, db: Session = Depends(get_db)):
+    limit_register(request)
+
     domain = _validate_domain(user_data.email)
 
+    # ── Invite token handling ────────────────────────────────────
     invite = None
     if user_data.invite_token:
         invite = db.query(InviteToken).filter(
@@ -66,6 +81,14 @@ def register(user_data: UserCreate, request: Request, db: Session = Depends(get_
         ).first()
         if not invite or _naive(invite.expires_at) < _now():
             raise HTTPException(status_code=400, detail="Invalid or expired invite token")
+    else:
+        # No invite token — block staff and university domains from self-registering
+        # They must go through admin invite flow
+        if "staff" in domain or "university" in domain:
+            raise HTTPException(
+                status_code=403,
+                detail="Staff and university accounts must be registered via an administrator invite link."
+            )
 
     if db.query(User).filter(User.email == user_data.email.lower()).first():
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -73,7 +96,8 @@ def register(user_data: UserCreate, request: Request, db: Session = Depends(get_
         if db.query(User).filter(User.student_id == user_data.student_id).first():
             raise HTTPException(status_code=400, detail="Student ID already registered")
 
-    role = _derive_role(domain, invite.role.value if invite else None)
+    # Role is always student unless an invite explicitly sets it
+    role = _derive_role(invite.role.value if invite else None)
 
     verification_token = secrets.token_urlsafe(32)
     token_expires = _now() + timedelta(hours=settings.EMAIL_VERIFY_TOKEN_EXPIRE_HOURS)
@@ -109,6 +133,7 @@ def register(user_data: UserCreate, request: Request, db: Session = Depends(get_
     return user
 
 
+# ── Email verification ────────────────────────────────────────────
 @router.get("/verify-email")
 def verify_email(token: str, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.verification_token == token).first()
@@ -143,8 +168,10 @@ def resend_verification(email: str, db: Session = Depends(get_db)):
     return {"message": "Verification email sent."}
 
 
+# ── Login ─────────────────────────────────────────────────────────
 @router.post("/login", response_model=Token)
 def login(login_data: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    limit_login(request)
     user = db.query(User).filter(User.email == login_data.email.lower()).first()
     if not user or not verify_password(login_data.password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
@@ -187,6 +214,7 @@ def refresh_token(token_data: TokenRefresh, db: Session = Depends(get_db)):
     )
 
 
+# ── Me ────────────────────────────────────────────────────────────
 @router.get("/me", response_model=UserOut)
 def get_me(current_user: User = Depends(get_current_user)):
     return current_user
@@ -197,6 +225,7 @@ def get_my_permissions(current_user: User = Depends(get_current_user)):
     return {"role": current_user.role, "permissions": get_user_permissions(current_user)}
 
 
+# ── Invite system ─────────────────────────────────────────────────
 class InviteCreate(BaseModel):
     email: EmailStr
     role: str
@@ -209,10 +238,12 @@ def create_invite(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("create_invite"))
 ):
+    limit_invite(request, current_user.id)
+
     if invite_data.role not in [r.value for r in UserRole]:
         raise HTTPException(status_code=400, detail="Invalid role")
-    if invite_data.role == "admin" and current_user.role != UserRole.admin:
-        raise HTTPException(status_code=403, detail="Only admins can invite other admins")
+    if invite_data.role == UserRole.admin.value:
+        raise HTTPException(status_code=403, detail="Admin role cannot be assigned via invite. It is configured at system setup only.")
 
     domain = invite_data.email.split("@")[-1].lower()
     if domain not in settings.allowed_domains:
@@ -250,3 +281,64 @@ def validate_invite(token: str, db: Session = Depends(get_db)):
     if not invite or _naive(invite.expires_at) < _now():
         raise HTTPException(status_code=400, detail="Invalid or expired invite")
     return {"email": invite.email, "role": invite.role, "valid": True}
+
+
+# ── Password Reset ────────────────────────────────────────────────
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+
+@router.post("/forgot-password")
+def forgot_password(data: ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    from app.core.rate_limit import check_rate_limit, get_ip
+    check_rate_limit(f"forgot:{get_ip(request)}", 3, request)
+
+    user = db.query(User).filter(User.email == data.email.lower()).first()
+
+    if not user or not user.is_active:
+        return {"message": "If that email exists, a reset link has been sent."}
+
+    token = secrets.token_urlsafe(32)
+    user.reset_token = token
+    user.reset_token_expires = _now() + timedelta(hours=1)
+    db.commit()
+
+    send_password_reset_email(user.email, user.full_name, token)
+
+    return {"message": "If that email exists, a reset link has been sent."}
+
+
+@router.get("/reset-password/validate")
+def validate_reset_token(token: str, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.reset_token == token).first()
+    if not user or not user.reset_token_expires:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset token")
+    if _naive(user.reset_token_expires) < _now():
+        raise HTTPException(status_code=400, detail="Reset token has expired")
+    return {"valid": True, "email": user.email}
+
+
+@router.post("/reset-password")
+def reset_password(data: ResetPasswordRequest, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.reset_token == data.token).first()
+    if not user or not user.reset_token_expires:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset token")
+    if _naive(user.reset_token_expires) < _now():
+        raise HTTPException(status_code=400, detail="Reset token has expired")
+    if len(data.new_password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+
+    user.hashed_password = get_password_hash(data.new_password)
+    user.reset_token = None
+    user.reset_token_expires = None
+    db.commit()
+
+    log_action(db, "user.password_reset", user_id=user.id,
+               entity_type="user", entity_id=user.id)
+
+    return {"message": "Password reset successfully. You can now log in."}

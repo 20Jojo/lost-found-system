@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime
@@ -9,6 +9,7 @@ from app.models.report import FoundReport, LostReport, ReportStatus
 from app.schemas.report import FoundReportCreate, FoundReportOut, FoundReportUpdate
 from app.core.security import get_current_user
 from app.core.permissions import require_permission
+from app.core.rate_limit import limit_report
 from app.services.matching import build_device_text, get_embedding, run_matching_for_report
 from app.services.audit import log_action, Actions
 
@@ -18,9 +19,11 @@ router = APIRouter(prefix="/found-reports", tags=["Found Reports"])
 @router.post("/", response_model=FoundReportOut, status_code=201)
 def create_found_report(
     report_data: FoundReportCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    limit_report(request, current_user.id)
     text = build_device_text(
         report_data.category.value, report_data.brand, report_data.model,
         report_data.color, report_data.description

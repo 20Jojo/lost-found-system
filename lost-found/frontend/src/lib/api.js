@@ -4,12 +4,16 @@ const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
 
 const api = axios.create({
   baseURL: API_BASE,
-  headers: { 'Content-Type': 'application/json' },
+  headers: {
+    'Content-Type': 'application/json',
+    'ngrok-skip-browser-warning': '1',
+  },
 });
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('access_token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  config.headers['ngrok-skip-browser-warning'] = '1';
   return config;
 });
 
@@ -22,7 +26,9 @@ api.interceptors.response.use(
       const refreshToken = localStorage.getItem('refresh_token');
       if (refreshToken) {
         try {
-          const res = await axios.post(`${API_BASE}/auth/refresh`, { refresh_token: refreshToken });
+          const res = await axios.post(`${API_BASE}/auth/refresh`, { refresh_token: refreshToken }, {
+            headers: { 'ngrok-skip-browser-warning': '1', 'Content-Type': 'application/json' }
+          });
           localStorage.setItem('access_token', res.data.access_token);
           localStorage.setItem('refresh_token', res.data.refresh_token);
           original.headers.Authorization = `Bearer ${res.data.access_token}`;
@@ -44,6 +50,9 @@ export const authApi = {
   myPermissions: () => api.get('/auth/me/permissions'),
   verifyEmail: (token) => api.get(`/auth/verify-email?token=${token}`),
   resendVerification: (email) => api.post(`/auth/resend-verification?email=${email}`),
+  forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
+  validateResetToken: (token) => api.get(`/auth/reset-password/validate?token=${token}`),
+  resetPassword: (token, new_password) => api.post('/auth/reset-password', { token, new_password }),
   createInvite: (data) => api.post('/auth/invite', data),
   validateInvite: (token) => api.get(`/auth/invite/validate?token=${token}`),
 };

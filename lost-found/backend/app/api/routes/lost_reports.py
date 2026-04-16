@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
@@ -10,6 +10,7 @@ from app.core.security import get_current_user
 from app.core.permissions import require_permission
 from app.services.matching import build_device_text, get_embedding, run_matching_for_report
 from app.services.audit import log_action, Actions
+from app.core.rate_limit import limit_report
 
 router = APIRouter(prefix="/lost-reports", tags=["Lost Reports"])
 
@@ -17,9 +18,11 @@ router = APIRouter(prefix="/lost-reports", tags=["Lost Reports"])
 @router.post("/", response_model=LostReportOut, status_code=201)
 def create_lost_report(
     report_data: LostReportCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+    limit_report(request, current_user.id)
     text = build_device_text(
         report_data.category.value, report_data.brand, report_data.model,
         report_data.color, report_data.description, report_data.distinctive_features
